@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description" content="像素方块世界 - 3D像素风格方块世界探索游戏" />
   <title>像素方块世界</title>
-  <link rel="stylesheet" href="/styles/main.css?v=7" />
-  <!-- 使用 importmap 引入 Three.js ES Module -->
+  <link rel="stylesheet" href="./styles/main.css?v=7" />
+  <!-- 使用 importmap 引入 Three.js ES Module（本地化，避免 CDN 访问失败） -->
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+      "three": "./vendor/three/three.module.js"
     }
   }
   </script>
@@ -122,6 +122,6 @@
   </div>
 
   <!-- 游戏主模块 -->
-  <script type="module" src="/js/game.js?v=7"></script>
+  <script type="module" src="./js/game.js?v=7"></script>
 </body>
 </html>
