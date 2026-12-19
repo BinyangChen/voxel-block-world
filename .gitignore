@@ -9,6 +9,7 @@ __pycache__/
 *.o
 *.a
 /vendor
+!/vendor/three/three.module.js
 *.egg-info/
 /.env
 .env
