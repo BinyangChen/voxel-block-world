@@ -1,0 +1,992 @@
+/* ============================================
+   像素方块世界 - 游戏界面样式
+   ============================================ */
+
+/* 全局重置 */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: 'Courier New', 'Consolas', monospace;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 游戏画布 - 全屏 */
+#gameCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+
+/* 十字准星 */
+#crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 200;
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 0 0 2px rgba(0,0,0,0.8);
+  opacity: 0.8;
+  display: none;
+}
+
+/* 物品栏 */
+#hotbar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  gap: 4px;
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 4px;
+  border-radius: 4px;
+  border: 2px solid rgba(255, 255, 255, 0.15);
+}
+
+.hotbar-slot {
+  width: 52px;
+  height: 52px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  transition: all 0.12s ease-out;
+}
+
+.hotbar-slot.selected {
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.45), 0 0 3px rgba(255, 255, 255, 0.5);
+  transform: scale(1.08);
+  outline: 1px solid rgba(255, 255, 255, 0.3);
+  outline-offset: -2px;
+}
+
+.hotbar-slot .block-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 2px;
+  image-rendering: pixelated;
+}
+
+.hotbar-slot .slot-key {
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.8), 0 0 4px rgba(0,0,0,0.5);
+  letter-spacing: 0;
+  line-height: 1;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 2px 0 2px;
+  border-radius: 0 0 3px 3px;
+  pointer-events: none;
+}
+
+/* 当前选中方块名称 - 热键栏上方 */
+#selectedBlockName {
+  position: fixed;
+  bottom: 88px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: bold;
+  z-index: 11;
+  pointer-events: none;
+  display: none;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.9);
+  background: rgba(0, 0, 0, 0.5);
+  padding: 5px 16px;
+  border-radius: 4px;
+  letter-spacing: 1px;
+  transition: transform 0.12s ease-out, opacity 0.12s ease-out;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+/* 调试信息 */
+#debugInfo {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  z-index: 10;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 8px 12px;
+  border-radius: 4px;
+  display: none;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+}
+
+/* 目标方块高亮提示 */
+#blockHighlight {
+  position: fixed;
+  top: 53%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  font-size: 13px;
+  z-index: 10;
+  pointer-events: none;
+  display: none;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  background: rgba(0,0,0,0.4);
+  padding: 4px 10px;
+  border-radius: 4px;
+}
+
+/* 开始界面 - 磨砂玻璃效果叠加在游戏世界上 */
+#startScreen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+}
+
+.start-title {
+  font-size: 52px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow:
+    0 0 10px rgba(76, 175, 80, 0.9),
+    0 0 30px rgba(76, 175, 80, 0.6),
+    0 0 60px rgba(76, 175, 80, 0.3),
+    2px 2px 0 #1B5E20,
+    0 4px 12px rgba(0,0,0,0.95),
+    0 0 60px rgba(0,0,0,0.7);
+  letter-spacing: 4px;
+  margin-bottom: 8px;
+  position: relative;
+  animation: titlePulse 3s ease-in-out infinite;
+}
+
+.start-subtitle {
+  font-size: 16px;
+  color: #81C784;
+  margin-bottom: 40px;
+  letter-spacing: 2px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 20px rgba(0, 0, 0, 0.7);
+}
+
+@keyframes titlePulse {
+  0%, 100% { text-shadow: 0 0 20px rgba(76,175,80,0.5), 3px 3px 0 #2E7D32, 0 4px 8px rgba(0,0,0,0.5); }
+  50% { text-shadow: 0 0 30px rgba(76,175,80,0.7), 3px 3px 0 #2E7D32, 0 4px 12px rgba(0,0,0,0.5); }
+}
+
+.start-hint {
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 24px rgba(0, 0, 0, 0.8);
+  animation: hintBlink 2s ease-in-out infinite;
+  margin-bottom: 30px;
+}
+
+@keyframes hintBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.controls-info {
+  background: rgba(0, 0, 0, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  padding: 20px 30px;
+  max-width: 500px;
+  text-align: left;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.controls-info h3 {
+  color: #81C784;
+  font-size: 14px;
+  margin-bottom: 12px;
+  text-align: center;
+  letter-spacing: 2px;
+}
+
+.control-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+}
+
+.control-row .key {
+  color: #A5D6A7;
+  font-weight: bold;
+  min-width: 80px;
+  text-align: right;
+  margin-right: 12px;
+}
+
+/* ============================================
+   操作说明面板（桌面端常驻，位于右上角 HUD 左侧）
+   ============================================ */
+#controlsPanel {
+  position: fixed;
+  top: 12px;
+  /* 与 #mapHud（right:14px、约 150px 宽）横向错开，避免 z-index 更高的说明面板
+     盖住小地图下方的“湖/漠/森”传送按钮；移动端 .desktop-only 仍隐藏此面板。 */
+  right: 190px;
+  z-index: 50;
+  display: none;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 12px 16px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.controls-trigger {
+  display: none;
+}
+
+.controls-body {
+  display: block;
+}
+
+/* 面板内标题 */
+.controls-body::before {
+  content: "操作说明";
+  display: block;
+  color: #81C784;
+  font-size: 13px;
+  font-weight: bold;
+  text-align: center;
+  margin-bottom: 8px;
+  letter-spacing: 2px;
+}
+
+/* 暂停界面 */
+#pauseScreen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 90;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+}
+
+#pauseScreen .pause-text {
+  font-size: 36px;
+  color: #fff;
+  margin-bottom: 16px;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+}
+
+#pauseScreen .pause-hint {
+  font-size: 16px;
+  color: rgba(255,255,255,0.7);
+  animation: hintBlink 2s ease-in-out infinite;
+}
+
+/* 加载提示 */
+#loadingBar {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 80;
+  text-align: center;
+  display: none;
+}
+
+#loadingBar .loading-text {
+  color: #81C784;
+  font-size: 18px;
+  margin-bottom: 12px;
+}
+
+#loadingBar .loading-progress {
+  width: 200px;
+  height: 6px;
+  background: rgba(255,255,255,0.1);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+#loadingBar .loading-fill {
+  height: 100%;
+  background: #4CAF50;
+  border-radius: 3px;
+  width: 0%;
+  transition: width 0.3s;
+}
+
+/* 响应式适配（仅按宽度判断，避免 pointer:coarse 误伤触屏笔记本） */
+@media (max-width: 768px) {
+  .start-title {
+    font-size: 32px;
+    letter-spacing: 2px;
+  }
+
+  .start-subtitle {
+    font-size: 14px;
+  }
+
+  .controls-info {
+    padding: 14px 18px;
+    margin: 0 16px;
+  }
+
+  .control-row {
+    font-size: 12px;
+  }
+
+  .hotbar-slot {
+    width: 44px;
+    height: 44px;
+  }
+
+  .hotbar-slot .block-preview {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hotbar-slot .slot-key {
+    font-size: 11px;
+    padding: 1px 0 1px;
+  }
+
+  #debugInfo {
+    font-size: 11px;
+  }
+
+  #selectedBlockName {
+    bottom: 62px;
+    font-size: 13px;
+    padding: 4px 12px;
+  }
+
+  /* 隐藏桌面端操作说明 */
+  .desktop-only {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .start-title {
+    font-size: 24px;
+  }
+
+  .hotbar-slot {
+    width: 38px;
+    height: 38px;
+  }
+
+  .hotbar-slot .block-preview {
+    width: 26px;
+    height: 26px;
+  }
+
+  .hotbar-slot .slot-key {
+    font-size: 10px;
+    padding: 1px 0 1px;
+  }
+
+  #hotbar {
+    bottom: 10px;
+  }
+
+  #selectedBlockName {
+    bottom: 54px;
+    font-size: 12px;
+    padding: 3px 10px;
+  }
+}
+
+/* ============================================ */
+/*  移动端触控 UI 样式 */
+/* ============================================ */
+
+#mobileControls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  display: none;
+}
+
+/* 虚拟摇杆 */
+#joystickZone {
+  position: absolute;
+  bottom: 130px;
+  left: 24px;
+  width: 110px;
+  height: 110px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 21;
+}
+
+#joystickThumb {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: transform 0.05s ease-out;
+}
+
+/* 操作按钮区 */
+#actionButtons {
+  position: absolute;
+  bottom: 140px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+  z-index: 21;
+}
+
+.action-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  pointer-events: auto;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  transition: background 0.1s, border-color 0.1s;
+}
+
+.action-btn:active {
+  background: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* 移动端物品栏 */
+#mobileHotbar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  pointer-events: auto;
+  z-index: 21;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 3px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+}
+
+.m-slot {
+  width: 38px;
+  height: 38px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: all 0.12s ease-out;
+}
+
+.m-slot.selected {
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.35);
+  transform: scale(1.08);
+  outline: 1px solid rgba(255, 255, 255, 0.25);
+  outline-offset: -2px;
+}
+
+.m-block-preview {
+  width: 26px;
+  height: 26px;
+  border-radius: 2px;
+  image-rendering: pixelated;
+}
+
+/* 移动端暂停界面适配 */
+@media (max-width: 768px) {
+  #pauseScreen .pause-text {
+    font-size: 28px;
+  }
+
+  #pauseScreen .pause-hint {
+    font-size: 14px;
+  }
+
+  #crosshair {
+    font-size: 18px;
+  }
+
+  #blockHighlight {
+    top: 53%;
+    font-size: 11px;
+  }
+}
+
+/* ============================================ */
+/*  移动端横屏适配（orientation: landscape）     */
+/*  横屏时屏幕高度变矮，触控控件需缩小并下移     */
+/* ============================================ */
+@media (orientation: landscape) and (max-width: 1024px) and (pointer: coarse) {
+
+  /* 虚拟摇杆：缩小并下移，避免遮挡视野中心 */
+  #joystickZone {
+    bottom: 48px;
+    left: 12px;
+    width: 84px;
+    height: 84px;
+  }
+
+  #joystickThumb {
+    width: 34px;
+    height: 34px;
+  }
+
+  /* 右侧操作按钮：缩小、横排，贴近右下角 */
+  #actionButtons {
+    bottom: 48px;
+    right: 10px;
+    flex-direction: row;
+    gap: 8px;
+  }
+
+  .action-btn {
+    width: 46px;
+    height: 46px;
+    font-size: 12px;
+  }
+
+  /* 移动端物品栏：更紧凑，紧贴底部 */
+  #mobileHotbar {
+    bottom: 6px;
+    gap: 2px;
+    padding: 2px;
+  }
+
+  .m-slot {
+    width: 30px;
+    height: 30px;
+  }
+
+  .m-block-preview {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* 调试信息：缩小防遮挡 */
+  #debugInfo {
+    font-size: 10px;
+    padding: 4px 8px;
+  }
+
+  /* 选中方块名称提示：靠近物品栏 */
+  #selectedBlockName {
+    bottom: auto;
+    top: 8px;
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+
+  /* 开始界面：横屏空间有限，布局更紧凑 */
+  .start-title {
+    font-size: 26px;
+    margin-bottom: 4px;
+  }
+
+  .start-subtitle {
+    font-size: 12px;
+    margin-bottom: 16px;
+  }
+
+  .start-hint {
+    font-size: 15px;
+    margin-bottom: 14px;
+  }
+
+  .controls-info {
+    padding: 10px 18px;
+    max-height: 45vh;
+    overflow-y: auto;
+  }
+
+  .controls-info h3 {
+    font-size: 13px;
+    margin-bottom: 6px;
+  }
+
+  .control-row {
+    font-size: 11px;
+    padding: 2px 0;
+  }
+
+  /* 暂停界面：文本更小 */
+  #pauseScreen .pause-text {
+    font-size: 24px;
+    margin-bottom: 8px;
+  }
+
+  #pauseScreen .pause-hint {
+    font-size: 13px;
+  }
+}
+
+/* ============================================ */
+/*  天气 / 小地图 / 保存提示 / 背包（新增系统）  */
+/* ============================================ */
+
+/* 右上角 HUD：天气徽章 + 场景 + 小地图 */
+#mapHud {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none; /* 除小地图外不拦截点击 */
+}
+
+#weatherBadge {
+  background: rgba(10, 18, 30, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-family: 'Courier New', 'Consolas', monospace;
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+}
+
+#currentBiome {
+  background: rgba(10, 18, 30, 0.45);
+  color: rgba(255, 255, 255, 0.92);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+#minimapCanvas {
+  display: block;
+  border-radius: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+}
+
+/* 场景快捷传送按钮（小地图下方） */
+.map-scene-btns {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.map-scene-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(10, 18, 30, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-family: 'Courier New', 'Consolas', monospace;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+  backdrop-filter: blur(4px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-scene-btn:hover {
+  background: rgba(30, 50, 70, 0.85);
+}
+
+.map-scene-btn:active {
+  transform: scale(0.94);
+}
+
+.map-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+/* 保存/提示 Toast（底部居中） */
+#saveToast {
+  position: fixed;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%) translateY(0);
+  background: rgba(10, 22, 36, 0.78);
+  color: #cfefff;
+  padding: 7px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  z-index: 60;
+  opacity: 0;
+  transition: opacity 0.35s, transform 0.35s;
+  pointer-events: none;
+  border: 1px solid rgba(120, 200, 255, 0.3);
+  backdrop-filter: blur(4px);
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* ============================================ */
+/*  背包面板                                     */
+/* ============================================ */
+#inventoryPanel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, 92vw);
+  max-height: 82vh;
+  background: rgba(13, 24, 38, 0.92);
+  border: 1px solid rgba(140, 200, 255, 0.25);
+  border-radius: 14px;
+  z-index: 80;
+  flex-direction: column;
+  padding: 14px 16px 16px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  font-family: 'Courier New', 'Consolas', monospace;
+  color: #e8f4ff;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.inv-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.inv-title {
+  font-size: 17px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+
+.inv-close {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.inv-close:hover {
+  background: rgba(255, 90, 90, 0.3);
+}
+
+.inv-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.inv-tab {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 13px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.inv-tab.active {
+  background: rgba(66, 165, 245, 0.3);
+  border-color: rgba(100, 190, 255, 0.6);
+  color: #fff;
+}
+
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 46vh;
+  padding: 2px;
+}
+
+.inv-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 10px 6px 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.inv-slot:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.inv-slot.selected {
+  background: rgba(66, 165, 245, 0.32);
+  border-color: rgba(120, 200, 255, 0.8);
+  box-shadow: 0 0 12px rgba(80, 180, 255, 0.35);
+  transform: scale(1.04);
+}
+
+.inv-block {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.25), inset 3px 3px 0 rgba(255, 255, 255, 0.14);
+}
+
+.inv-icon {
+  font-size: 26px;
+  line-height: 1.15;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4));
+}
+
+.inv-label {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.85);
+  letter-spacing: 0.3px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.inv-tip {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: #9fd8ff;
+  opacity: 0;
+  transition: opacity 0.3s;
+  min-height: 16px;
+}
+
+/* 手机窄屏背包：2列 更易点按 */
+@media (max-width: 480px) {
+  .inv-grid {
+    grid-template-columns: repeat(3, 1fr);
+    max-height: 40vh;
+  }
+  #inventoryPanel {
+    width: 94vw;
+  }
+}
+
+/* 横屏：背包与小地图紧凑化 */
+@media (orientation: landscape) and (max-width: 1024px) and (pointer: coarse) {
+  #mapHud {
+    top: 6px;
+    right: 8px;
+  }
+  #minimapCanvas {
+    width: 92px;
+    height: 92px;
+    border-radius: 10px;
+  }
+  #weatherBadge {
+    font-size: 10px;
+    padding: 2px 8px;
+  }
+  #currentBiome {
+    font-size: 9px;
+    padding: 1px 7px;
+  }
+  #saveToast {
+    bottom: 118px;
+    font-size: 11px;
+    padding: 4px 12px;
+  }
+  #inventoryPanel {
+    width: 60vw;
+    max-height: 88vh;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+  }
+}

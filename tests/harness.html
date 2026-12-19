@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>QA Harness — 纯逻辑单元测试</title>
+<!-- 与 index.html 完全一致的 importmap；必须通过 http.server 访问（见 README.md） -->
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<style>
+  :root { color-scheme: dark; --bg:#12151c; --panel:#1b202a; --line:#2d3442; --fg:#e6e9ef; --mut:#8b95a7; --ok:#4ade80; --bad:#f87171; --skip:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 ui-monospace,SFMono-Regular,Consolas,"Microsoft YaHei",monospace; }
+  .wrap { max-width:960px; margin:0 auto; padding:28px 18px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--mut); font-size:12px; margin-bottom:20px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 16px; min-width:110px; }
+  .card b { display:block; font-size:22px; line-height:1.2; }
+  .card span { color:var(--mut); font-size:11px; }
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .skip{color:var(--skip)}
+  .meta { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; font-size:12px; color:var(--mut); margin-bottom:18px; }
+  .group { margin:22px 0 8px; color:var(--mut); font-size:12px; letter-spacing:.08em; border-bottom:1px solid var(--line); padding-bottom:6px; }
+  .row { display:flex; gap:12px; padding:7px 10px; border-radius:6px; align-items:flex-start; }
+  .row:nth-child(odd){ background:rgba(255,255,255,.025); }
+  .tag { font-weight:700; width:52px; flex:none; font-size:12px; padding-top:1px; }
+  .name { flex:1; }
+  .err { color:var(--bad); font-size:12px; margin-left:64px; margin-top:-4px; margin-bottom:6px; white-space:pre-wrap; }
+  button { background:#2b3444; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 14px; cursor:pointer; font:inherit; }
+  button:hover { background:#354154; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>QA Harness — 像素方块世界 · 纯逻辑单元测试</h1>
+  <div class="sub">零依赖 · 直接导入真实源码模块 · 必须通过 <code>python -m http.server 5000</code> 以 http:// 访问</div>
+  <div class="bar">
+    <div class="card"><b id="sTotal">0</b><span>用例总数</span></div>
+    <div class="card"><b id="sPass" class="ok">0</b><span>通过 PASS</span></div>
+    <div class="card"><b id="sFail" class="bad">0</b><span>失败 FAIL</span></div>
+    <div class="card"><b id="sSkip" class="skip">0</b><span>跳过 SKIP</span></div>
+    <div class="card"><button onclick="location.reload()">重新运行</button></div>
+  </div>
+  <div class="meta" id="meta">模块加载检测中…</div>
+  <div id="results"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { SimplexNoise } from './../js/noise.js?v=7';
+import { SaveManager } from './../js/storage.js?v=7';
+
+/* ============ 迷你测试框架 ============ */
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+const skip = (reason) => { const e = new Error(reason); e.__skip = true; throw e; };
+function ok(cond, msg) { if (!cond) throw new Error(msg || '断言失败'); }
+function eq(a, b, msg) { if (a !== b) throw new Error(`${msg ? msg + ' | ' : ''}期望 ${JSON.stringify(b)}，实际 ${JSON.stringify(a)}`); }
+function deepEq(a, b, msg) { const sa = JSON.stringify(a), sb = JSON.stringify(b); if (sa !== sb) throw new Error(`${msg ? msg + ' | ' : ''}期望 ${sb}，实际 ${sa}`); }
+
+/* ============ 隔离 localStorage，绝不污染真实游戏存档 ============ */
+class MemoryStorage {
+  constructor() { this.m = new Map(); }
+  getItem(k) { return this.m.has(String(k)) ? this.m.get(String(k)) : null; }
+  setItem(k, v) { this.m.set(String(k), String(v)); }
+  removeItem(k) { this.m.delete(String(k)); }
+  clear() { this.m.clear(); }
+  key(i) { return Array.from(this.m.keys())[i] ?? null; }
+  get length() { return this.m.size; }
+}
+const mem = new MemoryStorage();
+try { Object.defineProperty(window, 'localStorage', { value: mem, configurable: true }); }
+catch (e) { console.warn('[harness] localStorage 隔离失败，测试可能覆盖真实存档', e); }
+
+/* ============ 模块加载（voxel 无副作用；game.js 必须等 DOMContentLoaded 之后导入） ============ */
+let voxel = null, voxelErr = '';
+try { voxel = await import('./../js/voxel.js?v=7'); } catch (e) { voxelErr = String(e?.message || e); }
+let Player = null, gameErr = '';
+const needVoxel = () => { if (!voxel) skip(`voxel.js 未加载：${voxelErr}`); };
+const needPlayer = () => { if (!Player) skip(`game.js 未加载：${gameErr}`); };
+
+/* ============ 1. 噪声确定性（模拟地形可复现） ============ */
+test('噪声-01 同种子同坐标输出完全一致', () => {
+  const a = new SimplexNoise(42), b = new SimplexNoise(42);
+  for (let i = 0; i < 50; i++) {
+    const x = i * 0.37, y = i * -0.91;
+    eq(a.noise2D(x, y), b.noise2D(x, y), `样本 i=${i}`);
+  }
+});
+test('噪声-02 不同种子在相同坐标产生不同值', () => {
+  const a = new SimplexNoise(42), b = new SimplexNoise(43);
+  ok(a.noise2D(1.5, 2.5) !== b.noise2D(1.5, 2.5), '种子 42 与 43 在 (1.5,2.5) 应不同');
+});
+test('噪声-03 noise2D 值域落在 [-1,1]', () => {
+  const n = new SimplexNoise(12345);
+  for (let i = 0; i < 2000; i++) {
+    const v = n.noise2D(i * 0.013, i * 0.029);
+    ok(v >= -1 && v <= 1, `i=${i} 越界值 ${v}`);
+  }
+});
+test('噪声-04 fbm 值域落在 [-1,1] 且可重复', () => {
+  const a = new SimplexNoise(777), b = new SimplexNoise(777);
+  for (let i = 0; i < 500; i++) {
+    const x = i * 0.021, y = i * 0.017;
+    const v = a.fbm(x, y, 4, 2.0, 0.5);
+    ok(v >= -1 && v <= 1, `i=${i} fbm 越界 ${v}`);
+    eq(v, b.fbm(x, y, 4, 2.0, 0.5), `i=${i} fbm 不可重复`);
+  }
+});
+
+/* ============ 2. 存档序列化 / 反序列化 ============ */
+function makeSaveFixture() {
+  const mods = new Map();
+  const world = {
+    mods,
+    getModsSnapshot() { return [...mods.values()]; },
+    restoreMods(snap) { mods.clear(); if (Array.isArray(snap)) snap.forEach((e, i) => mods.set(i, e)); },
+  };
+  const pos = { x: 5.4, y: 22, z: 22.6, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+  const player = { position: pos, yaw: 0.25, pitch: -0.35, selectedBlock: 1 };
+  const game = {
+    selectedSlot: 3,
+    blockTypes: [1, 2, 3, 4, 5, 6, 9, 10],
+    player,
+    weather: { getState: () => ({ weather: 'sunny', weatherTimer: 0, timeOfDay: 0.5 }) },
+    inventory: { getState: () => ({ block: 1, furnitureId: null }) },
+  };
+  const sm = new SaveManager(world, player);
+  sm.setGame(game);
+  return { sm, world, player, game };
+}
+test('存档-01 capture 产出完整字段（version/player/weather/mods/inventory）', () => {
+  mem.clear();
+  const d = makeSaveFixture().sm.capture();
+  eq(d.version, 1);
+  ok(typeof d.savedAt === 'number');
+  ok(d.player && d.weather && d.inventory, '缺少 player/weather/inventory');
+  eq(d.player.selectedSlot, 3);
+  eq(d.player.x, 5.4); eq(d.player.y, 22); eq(d.player.z, 22.6);
+  eq(d.player.yaw, 0.25); eq(d.player.pitch, -0.35);
+  eq(d.weather.weather, 'sunny');
+  ok(Array.isArray(d.mods));
+});
+test('存档-02 save → load 往返一致，键名 voxel_block_world_v1', () => {
+  mem.clear();
+  const sm = makeSaveFixture().sm;
+  eq(sm.save(), true);
+  eq(sm.hasSave(), true);
+  ok(mem.getItem('voxel_block_world_v1') !== null, 'localStorage 键名错误');
+  const d = sm.load();
+  eq(d.version, 1); eq(d.player.z, 22.6); eq(d.player.selectedSlot, 3);
+  eq(d.inventory.block, 1);
+});
+test('存档-03 applySave 恢复玩家位置/朝向/选中槽位', () => {
+  mem.clear();
+  const { sm, player, game } = makeSaveFixture();
+  const d = sm.capture();
+  player.position.set(0, 0, 0); player.yaw = 0; player.pitch = 0;
+  eq(sm.applySave(d), true);
+  eq(player.position.x, 5.4); eq(player.position.y, 22); eq(player.position.z, 22.6);
+  eq(player.yaw, 0.25); eq(player.pitch, -0.35);
+  eq(player.selectedBlock, game.blockTypes[3]);
+});
+test('存档-04 损坏 JSON 时 load 返回 null 且不抛异常', () => {
+  mem.clear();
+  mem.setItem('voxel_block_world_v1', '{bad json');
+  eq(makeSaveFixture().sm.load(), null);
+});
+test('存档-05 clear 后 hasSave 为 false', () => {
+  mem.clear();
+  const sm = makeSaveFixture().sm;
+  sm.save(); eq(sm.hasSave(), true);
+  sm.clear(); eq(sm.hasSave(), false);
+});
+test('存档-06 applySave(null) 返回 false', () => {
+  eq(makeSaveFixture().sm.applySave(null), false);
+});
+test('存档-07 mods 快照经 SaveManager 写入并恢复', () => {
+  mem.clear();
+  const { sm, world } = makeSaveFixture();
+  const entry = '0,0#5,10,7#3';
+  world.mods.set(entry, entry);
+  sm.save();
+  const data = sm.load();
+  deepEq(data.mods, [entry]);
+  world.mods.clear();
+  sm.applySave(data);
+  deepEq(world.getModsSnapshot(), [entry]);
+});
+
+/* ============ 3. World 纯函数：常量 / biome / 快照 / 立墙 ============ */
+test('体素-01 关键常量与源码一致', () => {
+  needVoxel();
+  eq(voxel.CHUNK_SIZE, 16); eq(voxel.CHUNK_HEIGHT, 48);
+  eq(voxel.SEA_LEVEL, 20); eq(voxel.RENDER_DISTANCE, 4);
+  eq(voxel.MOBILE_RENDER_DISTANCE, 4);
+});
+test('体素-02 isSolid 正确区分 AIR/WATER 与固体', () => {
+  needVoxel();
+  eq(voxel.isSolid(voxel.BlockType.AIR), false);
+  eq(voxel.isSolid(voxel.BlockType.WATER), false);
+  eq(voxel.isSolid(voxel.BlockType.GRASS), true);
+  eq(voxel.isSolid(voxel.BlockType.STONE), true);
+  eq(voxel.isSolid(voxel.BlockType.COZE_CYAN), true);
+});
+test('体素-03 四场景中心 biome 判定', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  eq(w.getBiome(160, 230), 'lake');
+  eq(w.getBiome(330, -10), 'desert');
+  eq(w.getBiome(-330, -20), 'forest');
+  eq(w.getBiome(0, 0), 'plains');
+  eq(w.getBiomeName(160, 230), '湖泊');
+});
+test('体素-04 biome 边界外回落 plains', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  eq(w.getBiome(260, 230), 'plains');   // 距湖心恰 100，判定为 <100 不成立
+  eq(w.getBiome(450, -10), 'plains');   // 距沙漠中心 120，边界外
+  eq(w.getBiome(-460, -20), 'plains');  // 距森林中心 130，边界外
+});
+test('体素-05 estimateHeight 落在 [1, CHUNK_HEIGHT-1] 且为整数', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  for (let x = -400; x <= 400; x += 40) {
+    for (let z = -300; z <= 300; z += 60) {
+      const h = w.estimateHeight(x, z);
+      ok(Number.isInteger(h) && h >= 1 && h <= 47, `(${x},${z}) 高度 ${h} 越界`);
+    }
+  }
+});
+test('体素-06 Chunk 局部坐标读写与越界保护', () => {
+  needVoxel();
+  const c = new voxel.Chunk(0, 0);
+  c.setBlock(3, 5, 7, voxel.BlockType.STONE);
+  eq(c.getBlock(3, 5, 7), voxel.BlockType.STONE);
+  eq(c.getBlock(-1, 5, 7), voxel.BlockType.AIR);
+  eq(c.getBlock(16, 5, 7), voxel.BlockType.AIR);
+  eq(c.getBlock(3, 48, 7), voxel.BlockType.AIR);
+  c.setBlock(99, 5, 7, voxel.BlockType.STONE); // 越界写入应被忽略
+  eq(c.getBlock(99, 5, 7), voxel.BlockType.AIR);
+});
+test('体素-07 负世界坐标取模落到正确区块局部坐标', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  const c = new voxel.Chunk(-1, -1);
+  c.setBlock(15, 5, 15, voxel.BlockType.STONE);
+  w.chunks.set('-1,-1', c);
+  eq(w.getBlock(-1, 5, -1), voxel.BlockType.STONE);
+});
+test('体素-08 修改快照 recordMod → getModsSnapshot → restoreMods 往返', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  w.recordMod(5, 10, 7, voxel.BlockType.STONE);
+  w.recordMod(-1, 5, -1, voxel.BlockType.GLASS);
+  const snap = w.getModsSnapshot();
+  ok(snap.includes('0,0#5,10,7#3'), `快照缺少正向修改：${snap}`);
+  ok(snap.includes('-1,-1#15,5,15#10'), `快照缺少负坐标修改：${snap}`);
+  const w2 = new voxel.World(null, 12345);
+  w2.restoreMods(snap);
+  deepEq(w2.getModsSnapshot(), snap);
+});
+test('体素-09 applyMods 将修改应用到区块，未修改位置保持原值', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  const c = new voxel.Chunk(0, 0);
+  c.setBlock(2, 10, 2, voxel.BlockType.GRASS);
+  w.recordMod(5, 10, 7, voxel.BlockType.STONE);
+  w.applyMods(c);
+  eq(c.getBlock(5, 10, 7), voxel.BlockType.STONE);
+  eq(c.getBlock(2, 10, 2), voxel.BlockType.GRASS);
+  eq(c.getBlock(1, 10, 1), voxel.BlockType.AIR);
+});
+test('体素-10 Coze 立墙位图与坐标映射正确', () => {
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  // TEXT_START_X=-21, TEXT_BASE_Y=19；字母 C 第 0 行为 [0,1,1,...,1,0]
+  eq(w._getTextBlock(-20, 19, 0), voxel.BlockType.COZE_CYAN);
+  eq(w._getTextBlock(-21, 19, 0), voxel.BlockType.AIR);
+  eq(w._getTextBlock(-20, 19, 2), voxel.BlockType.AIR);  // z 超出 3 格厚度
+  eq(w._getTextBlock(-20, 28, 0), voxel.BlockType.AIR);  // y 超出 9 格高度
+  eq(w._isInTextZone(0, 0), true);
+  eq(w._isInTextZone(3, 3), false);
+});
+test('体素-11 立墙方块使用品牌粉色 COZE_CYAN（非树叶 LEAVES）', () => {
+  // QA-F04 已修复：立墙按品牌设计使用 COZE_CYAN（#F46B95），不再误用 LEAVES
+  needVoxel();
+  const w = new voxel.World(null, 12345);
+  eq(w._getTextBlock(-20, 19, 0), voxel.BlockType.COZE_CYAN);
+  eq(voxel.BlockType.COZE_CYAN, 8);
+});
+
+/* ============ 4. Player AABB 碰撞（真实类，mock world） ============ */
+function mkPlayer(blocks = {}) {
+  const camera = { position: new THREE.Vector3(0, 0, 0), lookAt() {} };
+  const world = {
+    getBlock(x, y, z) { return blocks[`${x},${y},${z}`] ?? voxel.BlockType.AIR; },
+    setBlock(x, y, z, t) { blocks[`${x},${y},${z}`] = t; },
+  };
+  return { p: new Player(camera, world), camera, world };
+}
+test('碰撞-01 下落接触固体顶面后停在 y=by+1 且 onGround=true', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '5,0,22': 3 });
+  p.position.set(5.5, 0.5, 22.5); p.velocity.y = -5;
+  p._resolveCollision('y');
+  eq(p.position.y, 1); eq(p.velocity.y, 0); eq(p.onGround, true);
+});
+test('碰撞-02 向 +X 撞墙后 x = blockMin.x - halfW(0.3)', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '6,1,22': 3 });
+  p.position.set(5.9, 1, 22.5); p.velocity.x = 5;
+  p._resolveCollision('x');
+  eq(p.position.x, 5.7); eq(p.velocity.x, 0);
+});
+test('碰撞-03 向 -X 撞墙后 x = blockMax.x + halfW(0.3)', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '4,1,22': 3 });
+  p.position.set(5.1, 1, 22.5); p.velocity.x = -5;
+  p._resolveCollision('x');
+  eq(p.position.x, 5.3); eq(p.velocity.x, 0);
+});
+test('碰撞-04 上升撞顶后 y = blockMin.y - height(1.75)', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '5,3,22': 3 });
+  p.position.set(5.5, 2.5, 22.5); p.velocity.y = 10;
+  p._resolveCollision('y');
+  eq(p.position.y, 1.25); eq(p.velocity.y, 0); eq(p.onGround, false);
+});
+test('碰撞-05 水方块不阻挡水平移动', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '6,1,22': 7 });
+  p.position.set(5.9, 1, 22.5); p.velocity.x = 5;
+  p._resolveCollision('x');
+  eq(p.position.x, 5.9); eq(p.velocity.x, 5);
+});
+test('碰撞-06 下落接触水面时水充当地面', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '5,0,22': 7 });
+  p.position.set(5.5, 0.5, 22.5); p.velocity.y = -5;
+  p._resolveCollision('y');
+  eq(p.position.y, 1); eq(p.velocity.y, 0); eq(p.onGround, true);
+});
+test('碰撞-07 掉出世界（y<-10）重置到 y=50', () => {
+  needPlayer();
+  const { p } = mkPlayer();
+  p.position.set(0, -11, 0); p.velocity.y = -5;
+  p.update(0.016);
+  eq(p.position.y, 50); eq(p.velocity.y, 0);
+});
+
+/* ============ 5. DDA 射线与放置/破坏 ============ */
+test('射线-01 正前方 -Z 命中方块且面法线 z=+1', () => {
+  needPlayer();
+  const { p, camera } = mkPlayer({ '0,10,5': 3 });
+  camera.position.set(0.5, 10.5, 10.5);
+  p.yaw = 0; p.pitch = 0;
+  p._raycast();
+  deepEq(p.targetBlock, { x: 0, y: 10, z: 5, type: 3 });
+  deepEq(p.targetFace, { x: 0, y: 0, z: 1 });
+});
+test('射线-02 超出 reachDistance(7) 无命中', () => {
+  needPlayer();
+  const { p, camera } = mkPlayer({ '0,10,2': 3 });
+  camera.position.set(0.5, 10.5, 10.5);
+  p.yaw = 0; p.pitch = 0;
+  p._raycast();
+  eq(p.targetBlock, null);
+});
+test('射线-03 水不阻挡射线，命中水下第一个固体', () => {
+  needPlayer();
+  const { p, camera } = mkPlayer({ '0,10,7': 7, '0,10,5': 3 });
+  camera.position.set(0.5, 10.5, 10.5);
+  p.yaw = 0; p.pitch = 0;
+  p._raycast();
+  eq(p.targetBlock.z, 5); eq(p.targetBlock.type, 3);
+});
+test('射线-04 朝 +X 命中时面法线 x=-1', () => {
+  needPlayer();
+  const { p, camera } = mkPlayer({ '3,10,0': 3 });
+  camera.position.set(0.5, 10.5, 0.5);
+  p.yaw = -Math.PI / 2; p.pitch = 0;
+  p._raycast();
+  eq(p.targetBlock?.x, 3); eq(p.targetFace?.x, -1);
+});
+test('射线-05 俯视命中地面时面法线 y=+1', () => {
+  needPlayer();
+  const { p, camera } = mkPlayer({ '0,5,0': 3 });
+  camera.position.set(0.5, 10.5, 0.5);
+  p.yaw = 0; p.pitch = -Math.PI / 2 + 0.01;
+  p._raycast();
+  eq(p.targetBlock?.y, 5); eq(p.targetFace?.y, 1);
+});
+test('射线-06 placeBlock 拒绝放入玩家身体', () => {
+  needPlayer();
+  const { p } = mkPlayer();
+  p.position.set(0.5, 10, 1.5);
+  p.targetBlock = { x: 0, y: 10, z: 0, type: 3 };
+  p.targetFace = { x: 0, y: 0, z: 1 };
+  eq(p.placeBlock(), false);
+});
+test('射线-07 placeBlock 拒绝超出 CHUNK_HEIGHT', () => {
+  needPlayer();
+  const { p } = mkPlayer();
+  p.position.set(10, 10, 10);
+  p.targetBlock = { x: 0, y: 47, z: 0, type: 3 };
+  p.targetFace = { x: 0, y: 1, z: 0 };
+  eq(p.placeBlock(), false);
+});
+test('射线-08 placeBlock 拒绝覆盖非空气方块', () => {
+  needPlayer();
+  const { p } = mkPlayer({ '0,10,1': 3 });
+  p.position.set(10, 10, 10);
+  p.targetBlock = { x: 0, y: 10, z: 0, type: 3 };
+  p.targetFace = { x: 0, y: 0, z: 1 };
+  eq(p.placeBlock(), false);
+});
+test('射线-09 placeBlock 成功后世界状态更新', () => {
+  needPlayer();
+  const { p, world } = mkPlayer();
+  p.position.set(10, 10, 10);
+  p.selectedBlock = 3;
+  p.targetBlock = { x: 0, y: 10, z: 0, type: 3 };
+  p.targetFace = { x: 0, y: 0, z: 1 };
+  eq(p.placeBlock(), true);
+  eq(world.getBlock(0, 10, 1), 3);
+});
+
+/* ============ 运行 ============ */
+async function runAll() {
+  const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
+  let group = '';
+  const body = document.getElementById('results');
+  body.innerHTML = '';
+  for (const t of tests) {
+    const g = t.name.split('-')[0];
+    if (g !== group) {
+      group = g;
+      const h = document.createElement('div');
+      h.className = 'group';
+      h.textContent = { '噪声': '噪声确定性', '存档': '存档序列化 / 反序列化', '体素': 'World 纯函数', '碰撞': 'Player AABB 碰撞', '射线': 'DDA 射线与放置' }[g] || g;
+      body.appendChild(h);
+    }
+    let status = 'PASS', detail = '';
+    try { await t.fn(); counts.PASS++; }
+    catch (e) {
+      if (e?.__skip) { status = 'SKIP'; counts.SKIP++; }
+      else { status = 'FAIL'; counts.FAIL++; }
+      detail = e?.message || String(e);
+    }
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `<span class="tag ${status.toLowerCase()}">${status}</span><span class="name">${t.name}</span>`;
+    body.appendChild(row);
+    if (detail) {
+      const err = document.createElement('div');
+      err.className = 'err';
+      err.textContent = detail;
+      body.appendChild(err);
+    }
+  }
+  document.getElementById('sTotal').textContent = tests.length;
+  document.getElementById('sPass').textContent = counts.PASS;
+  document.getElementById('sFail').textContent = counts.FAIL;
+  document.getElementById('sSkip').textContent = counts.SKIP;
+  document.getElementById('meta').textContent =
+    `模块状态：three=${THREE.REVISION} · voxel.js=${voxel ? '已加载' : '未加载(' + voxelErr + ')'} · `
+    + `game.js/Player=${Player ? '已加载' : '未加载(' + gameErr + ')'} · localStorage=已隔离(MemoryStorage)`;
+  console.info(`[QA Harness] PASS=${counts.PASS} FAIL=${counts.FAIL} SKIP=${counts.SKIP} TOTAL=${tests.length}`);
+}
+
+function start() {
+  // game.js 顶层注册了 DOMContentLoaded 启动钩子；必须在 load 之后导入，避免在本页误启动游戏。
+  import('./../js/game.js?v=7')
+    .then((m) => { Player = m.Player; })
+    .catch((e) => { gameErr = String(e?.message || e); })
+    .finally(runAll);
+}
+if (document.readyState === 'complete') start();
+else window.addEventListener('load', start, { once: true });
+</script>
+</body>
+</html>
