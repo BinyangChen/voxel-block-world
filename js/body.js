@@ -2,7 +2,8 @@
  * 像素方块世界 - 第一人称身体系统
  * - 双臂挂载到相机：低头/转头都跟随视角，行走时摆动
  * - 右手工具：放置时持所选方块，破坏时持锤子
- * - 躯干+双腿挂载到场景：低头可以看到自己的双脚，转身身体跟随 yaw
+ * - 腰带+双腿挂载到场景：低头只看到胯部/裤腿/鞋子，转身身体跟随 yaw
+ *   （第一人称不应看到自己的胸口，故不渲染胸部方板）
  */
 
 import * as THREE from 'three';
@@ -32,7 +33,7 @@ export class PlayerBody {
     this.walkPhase = 0;
     this.wasMoving = false;
 
-    // 场景组：躯干+双腿（低头可见）
+    // 场景组：腰带+双腿+鞋子（低头可见）
     this.torsoGroup = new THREE.Group();
     this.torsoGroup.visible = true;
     scene.add(this.torsoGroup);
@@ -52,30 +53,28 @@ export class PlayerBody {
     const g = this.torsoGroup;
     const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 
-    // 胸部/腹部
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.62, 0.26), lambert(COLOR_SLEEVE)
-    );
-    torso.position.y = 1.1;
-    g.add(torso);
+    // 注意：第一人称平视/低头都不应看到自己的胸口。
+    // 原实现在 y=1.1 放了一块 0.55×0.62×0.26 的蓝色胸部方板，
+    // 俯视时正对镜头，看起来就是"一块突兀的蓝色面板"。直接移除。
 
-    // 腰带
+    // 腰带（胯部）——低头时只露出一小条深色裤腰，而非蓝色方板
     const belt = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.16, 0.28), lambert(COLOR_PANTS)
     );
-    belt.position.y = 0.72;
+    belt.position.y = 0.9;
     g.add(belt);
 
-    // 双腿
-    const legGeo = new THREE.BoxGeometry(0.18, 0.68, 0.18);
+    // 双腿：pivot 在胯部（腿的顶端），摆动时绕胯旋转。
+    // 关键修复：两条腿共用同一份 geometry，旧代码对每条腿各 translate 一次，
+    // 实际把共享 geometry 平移了两次，导致裤腿浮在 y∈[0.64,1.32]、
+    // 与鞋子(y≤0.09)之间出现 0.55 的空隙。这里只 translate 一次。
+    const legGeo = new THREE.BoxGeometry(0.18, 0.8, 0.18);
+    legGeo.translate(0, -0.4, 0); // 顶点区间 [-0.8, 0]，原点落在腿根
     const legMat = lambert(COLOR_PANTS);
     this.leftLeg = new THREE.Mesh(legGeo, legMat);
-    this.leftLeg.position.set(-0.135, 0.3, 0);
+    this.leftLeg.position.set(-0.135, 0.89, 0);
     this.rightLeg = new THREE.Mesh(legGeo, legMat);
-    this.rightLeg.position.set(0.135, 0.3, 0);
-    // 腿 pivot 在胯部：旋转中心上移到腿根部
-    this.leftLeg.geometry.translate(0, 0.34, 0);
-    this.rightLeg.geometry.translate(0, 0.34, 0);
+    this.rightLeg.position.set(0.135, 0.89, 0);
     g.add(this.leftLeg);
     g.add(this.rightLeg);
 
@@ -95,30 +94,33 @@ export class PlayerBody {
     const g = this.armGroup;
     const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 
-    const armGeo = new THREE.BoxGeometry(0.15, 0.42, 0.15);
+    // 关键修复：旧代码手臂 z=-0.05，位于相机 near=0.1 之内，被近裁剪面直接切掉，
+    // 所以手永远看不到。视模型统一前移到 z=-0.6（> near，且仍在 15~130 FOV 下大致可见）。
+    const VIEW_Z = -0.6;
+    const armGeo = new THREE.BoxGeometry(0.14, 0.28, 0.14);
     const armMat = lambert(COLOR_SLEEVE);
     const handGeo = new THREE.BoxGeometry(0.13, 0.13, 0.13);
     const handMat = lambert(COLOR_SKIN);
 
-    // 左臂
+    // 左臂：屏幕下方偏左；x=±0.23 兼顾桌面宽屏与移动端竖屏（竖屏 FOV=90 时手部仍在框内）
     this.leftArm = new THREE.Mesh(armGeo, armMat);
-    this.leftArm.position.set(-0.32, -0.32, -0.05);
+    this.leftArm.position.set(-0.23, -0.13, VIEW_Z);
     g.add(this.leftArm);
     const lHand = new THREE.Mesh(handGeo, handMat);
-    lHand.position.set(0, -0.27, 0);
+    lHand.position.set(0, -0.15, 0);
     this.leftArm.add(lHand);
 
     // 右臂（持有工具）
     this.rightArm = new THREE.Mesh(armGeo, armMat);
-    this.rightArm.position.set(0.32, -0.32, -0.05);
+    this.rightArm.position.set(0.23, -0.13, VIEW_Z);
     g.add(this.rightArm);
     const rHand = new THREE.Mesh(handGeo, handMat);
-    rHand.position.set(0, -0.27, 0);
+    rHand.position.set(0, -0.15, 0);
     this.rightArm.add(rHand);
 
-    // 工具挂载点（右臂末端）
+    // 工具挂载点（右臂末端，位于手的正下方）
     this.toolAnchor = new THREE.Group();
-    this.toolAnchor.position.set(0, -0.36, 0);
+    this.toolAnchor.position.set(0, -0.19, 0);
     this.rightArm.add(this.toolAnchor);
   }
 

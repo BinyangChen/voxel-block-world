@@ -3,7 +3,7 @@
  * 包含：ScoutBot（轻型侦察机器人）、HeavyBot（重型机器人）的体素模型、AI 行为、生成管理
  */
 import * as THREE from 'three';
-import { BlockType, isSolid, CHUNK_SIZE } from './voxel.js?v=7';
+import { BlockType, isSolid, CHUNK_SIZE, BIOME, SEA_LEVEL } from './voxel.js?v=7';
 
 /* ============================================
    常量配置
@@ -15,6 +15,14 @@ const MOBILE_HEAVY_COUNT = 1;
 const SPAWN_RADIUS = 25;
 const MIN_SPAWN_DIST = 4;
 const WANDER_RANGE = 20;
+
+// 湖中小动物（与 Robot 体系独立）
+const AQUATIC_COUNT = {
+  desktop: { fish: 6, duck: 3, frog: 4, total: 13 },
+  mobile: { fish: 3, duck: 2, frog: 2, total: 7 },
+};
+const WATER_SURFACE_Y = SEA_LEVEL + 1; // 水面顶面高度（方块 ly=SEA_LEVEL 占 SEA_LEVEL~SEA_LEVEL+1）
+const MAX_TERRAIN_SCAN_Y = 48;         // 与 Robot._getGroundY 保持一致的扫描上限
 
 /* ============================================
    工具函数
@@ -29,6 +37,20 @@ function seedRand(x, z) {
   h = ((h ^ (h >> 13)) * 1274126177);
   return ((h ^ (h >> 16)) & 0x7fffffff) / 0x7fffffff;
 }
+
+/* ============================================
+   湖中小动物 · 共享材质（模块级常量，全实例复用，dispose 不释放）
+   每实例只 new BoxGeometry，避免重复创建同色材质
+   ============================================ */
+const AQ_MAT = {
+  fishOrange: new THREE.MeshLambertMaterial({ color: 0xFF8A3E }),
+  fishBelly: new THREE.MeshLambertMaterial({ color: 0xFFF0DC }),
+  duckWhite: new THREE.MeshLambertMaterial({ color: 0xF5F5F0 }),
+  duckBeak: new THREE.MeshLambertMaterial({ color: 0xFF9A2E }),
+  frogGreen: new THREE.MeshLambertMaterial({ color: 0x4FA83D }),
+  frogBelly: new THREE.MeshLambertMaterial({ color: 0xB8D98A }),
+  eyeDark: new THREE.MeshLambertMaterial({ color: 0x1A1A1A }),
+};
 
 /* ============================================
    机器人基类
@@ -450,6 +472,270 @@ class HeavyBot extends Robot {
 }
 
 /* ============================================
+   湖中小动物 · 独立体系（不继承 Robot）
+   Robot._isSafeStep 拒绝 WATER、_getGroundY 依赖固体扫描、四肢摆是行走动画，
+   对水生物全不适用。独立实现 => 完全不改 Robot，零回归。
+   ============================================ */
+export class WaterCreature {
+  constructor(scene, world, x, y, z) {
+    this.scene = scene;
+    this.world = world;
+    this.position = new THREE.Vector3(x, y, z);
+    this.phase = Math.random() * Math.PI * 2;
+    this.time = 0;
+    this.group = new THREE.Group();
+    this.group.position.set(x, y, z);
+    this.scene.add(this.group);
+  }
+
+  _buildModel() {}
+
+  update(dt) {
+    this.time += Math.min(dt, 0.1);
+  }
+
+  /** 共享材质不释放，仅 dispose 本实例 geometry */
+  dispose() {
+    this.group.traverse(child => {
+      if (child.geometry) child.geometry.dispose();
+    });
+    this.scene.remove(this.group);
+  }
+}
+
+/** 鱼：橙白，绕生成点巡游 + 尾鳍摆动 + 偶发冲刺，贴水面可见 */
+export class VoxelFish extends WaterCreature {
+  constructor(scene, world, x, y, z) {
+    super(scene, world, x, y, z);
+    this.baseY = y;
+    this.centerX = x;
+    this.centerZ = z;
+    this.orbit = randRange(0, Math.PI * 2);
+    this.orbitRadius = randRange(2, 4);
+    this.orbitSpeed = randRange(0.35, 0.6);
+    this.dashTimer = randRange(8, 12);
+    this.dashTime = 0;
+    this._buildModel();
+  }
+
+  _buildModel() {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 0.18), AQ_MAT.fishOrange);
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.16), AQ_MAT.fishBelly);
+    belly.position.set(0, -0.09, 0);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.06), AQ_MAT.fishOrange);
+    tail.position.set(-0.32, 0, 0);
+    const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.06), AQ_MAT.fishOrange);
+    dorsal.position.set(0, 0.15, 0);
+    this.tail = tail;
+    this.group.add(body, belly, tail, dorsal);
+  }
+
+  update(dt) {
+    super.update(dt);
+    dt = Math.min(dt, 0.1);
+    this.orbit += dt * this.orbitSpeed;
+    const tx = this.centerX + Math.cos(this.orbit) * this.orbitRadius;
+    const tz = this.centerZ + Math.sin(this.orbit) * this.orbitRadius;
+    const vx = tx - this.position.x;
+    const vz = tz - this.position.z;
+    const len = Math.hypot(vx, vz);
+
+    this.dashTimer -= dt;
+    if (this.dashTimer <= 0) {
+      this.dashTime = 0.6;
+      this.dashTimer = randRange(8, 12);
+    }
+    let speed = 0.55;
+    if (this.dashTime > 0) {
+      this.dashTime -= dt;
+      speed = 3.0;
+    }
+    if (len > 0.001) {
+      this.position.x += (vx / len) * speed * dt;
+      this.position.z += (vz / len) * speed * dt;
+      // 鱼头在 +X（体长沿 X），此符号保证朝向速度方向
+      this.group.rotation.y = Math.atan2(-vz, vx);
+    }
+
+    // 贴水面起伏：体半高 0.11，确保鱼顶露出不透明水面（水面 y=WATER_SURFACE_Y）
+    this.group.position.set(
+      this.position.x,
+      this.baseY + Math.sin(this.time * 3 + this.phase) * 0.06,
+      this.position.z
+    );
+    this.tail.rotation.y = Math.sin(this.time * 8 + this.phase) * 0.5;
+  }
+}
+
+/** 鸭：白身橙喙，浮于水面随波浮沉 + 慢漂 + 每 6s 低头入水 0.8s */
+export class VoxelDuck extends WaterCreature {
+  constructor(scene, world, x, y, z) {
+    super(scene, world, x, y, z);
+    this.baseY = y;
+    this.driftAngle = randRange(0, Math.PI * 2);
+    this.dipTimer = 6;
+    this.dipTime = 0;
+    this._buildModel();
+  }
+
+  _buildModel() {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.42), AQ_MAT.duckWhite);
+    body.position.set(0, 0, 0);
+
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.22, 0.2);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.26), AQ_MAT.duckWhite);
+    const beak = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.12), AQ_MAT.duckBeak);
+    beak.position.set(0, -0.03, 0.18);
+    const eyeGeo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+    const eyeL = new THREE.Mesh(eyeGeo, AQ_MAT.eyeDark);
+    eyeL.position.set(0.09, 0.05, 0.11);
+    const eyeR = new THREE.Mesh(eyeGeo, AQ_MAT.eyeDark);
+    eyeR.position.set(-0.09, 0.05, 0.11);
+    headGroup.add(head, beak, eyeL, eyeR);
+    this.headGroup = headGroup;
+
+    this.group.add(body, headGroup);
+  }
+
+  update(dt) {
+    super.update(dt);
+    dt = Math.min(dt, 0.1);
+    const t = this.time;
+
+    // 前方仍是水才继续漂，否则转向（避免慢漂上岸）
+    const nx = this.position.x + Math.cos(this.driftAngle) * 0.4 * dt;
+    const nz = this.position.z + Math.sin(this.driftAngle) * 0.4 * dt;
+    if (this.world.getBlock(Math.floor(nx), SEA_LEVEL, Math.floor(nz)) === BlockType.WATER) {
+      this.position.x = nx;
+      this.position.z = nz;
+    } else {
+      this.driftAngle += randRange(Math.PI * 0.4, Math.PI * 0.8);
+    }
+    if (Math.random() < dt * 0.15) this.driftAngle += randRange(-0.6, 0.6);
+
+    this.group.position.set(
+      this.position.x,
+      this.baseY + Math.sin(t * 2 + this.phase) * 0.05,
+      this.position.z
+    );
+    this.group.rotation.z = Math.sin(t * 1.5 + this.phase) * 0.03;
+    // 鸭头朝 +Z（喙在 +Z），此符号保证朝向漂流方向
+    this.group.rotation.y = Math.atan2(Math.cos(this.driftAngle), Math.sin(this.driftAngle));
+
+    // 每 6s 低头入水 0.8s：headGroup.rotation.x 在 0 → 0.6 → 0 插值
+    this.dipTimer -= dt;
+    if (this.dipTimer <= 0) {
+      this.dipTime = 0.8;
+      this.dipTimer = 6;
+    }
+    let dip = 0;
+    if (this.dipTime > 0) {
+      this.dipTime -= dt;
+      const p = Math.min(1, Math.max(0, 1 - this.dipTime / 0.8));
+      dip = Math.sin(p * Math.PI) * 0.6;
+    }
+    this.headGroup.rotation.x = dip;
+  }
+}
+
+/** 蛙：岸上蹲坐 + 每 2~4s 抛物线跳跃（h=0.6, t=0.5s）+ 偶尔朝向水面 */
+export class VoxelFrog extends WaterCreature {
+  constructor(scene, world, x, y, z) {
+    super(scene, world, x, y, z);
+    this.groundY = y;
+    this.jumpTimer = randRange(2, 4);
+    this.jumpTime = 0;
+    this.jumpFrom = new THREE.Vector3(x, y, z);
+    this.jumpTo = new THREE.Vector3(x, y, z);
+    this._buildModel();
+  }
+
+  _buildModel() {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.3), AQ_MAT.frogGreen);
+    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.24), AQ_MAT.frogBelly);
+    belly.position.set(0, -0.07, 0);
+    const eyeGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+    const eyeL = new THREE.Mesh(eyeGeo, AQ_MAT.frogGreen);
+    eyeL.position.set(0.11, 0.14, 0.1);
+    const eyeR = new THREE.Mesh(eyeGeo, AQ_MAT.frogGreen);
+    eyeR.position.set(-0.11, 0.14, 0.1);
+    const legGeo = new THREE.BoxGeometry(0.1, 0.1, 0.2);
+    const legL = new THREE.Mesh(legGeo, AQ_MAT.frogGreen);
+    legL.position.set(0.2, -0.05, -0.05);
+    const legR = new THREE.Mesh(legGeo, AQ_MAT.frogGreen);
+    legR.position.set(-0.2, -0.05, -0.05);
+    this.group.add(body, belly, eyeL, eyeR, legL, legR);
+  }
+
+  /** 用 getBlock 实测落点：高于水面、岸带 d∈[62,85]、脚下 GRASS/SAND */
+  _pickLanding() {
+    for (let i = 0; i < 12; i++) {
+      const a = randRange(0, Math.PI * 2);
+      const r = randRange(1.2, 3.0);
+      const nx = this.position.x + Math.cos(a) * r;
+      const nz = this.position.z + Math.sin(a) * r;
+      const d = Math.hypot(nx - BIOME.LAKE_CX, nz - BIOME.LAKE_CZ);
+      if (d < 62 || d > 85) continue;
+      let gy = -1;
+      let gBlock = -1;
+      for (let wy = MAX_TERRAIN_SCAN_Y - 1; wy >= 0; wy--) {
+        const b = this.world.getBlock(Math.floor(nx), wy, Math.floor(nz));
+        if (isSolid(b) && b !== BlockType.LEAVES) {
+          gy = wy + 1;
+          gBlock = b;
+          break;
+        }
+      }
+      if (gy <= SEA_LEVEL) continue;
+      if (gBlock !== BlockType.GRASS && gBlock !== BlockType.SAND) continue;
+      return new THREE.Vector3(nx, gy, nz);
+    }
+    return null;
+  }
+
+  update(dt) {
+    super.update(dt);
+    dt = Math.min(dt, 0.1);
+    const t = this.time;
+
+    this.jumpTimer -= dt;
+    if (this.jumpTimer <= 0 && this.jumpTime <= 0) {
+      const landing = this._pickLanding();
+      if (landing) {
+        this.jumpFrom.copy(this.position);
+        this.jumpTo.copy(landing);
+        this.jumpTime = 0.5;
+      }
+      this.jumpTimer = randRange(2, 4);
+    }
+
+    if (this.jumpTime > 0) {
+      this.jumpTime -= dt;
+      const p = Math.min(1, Math.max(0, 1 - this.jumpTime / 0.5));
+      this.position.x = this.jumpFrom.x + (this.jumpTo.x - this.jumpFrom.x) * p;
+      this.position.z = this.jumpFrom.z + (this.jumpTo.z - this.jumpFrom.z) * p;
+      this.position.y = this.jumpFrom.y + 4 * 0.6 * p * (1 - p);
+      if (this.jumpTime <= 0) {
+        this.position.copy(this.jumpTo);
+        this.groundY = this.jumpTo.y;
+      }
+    } else {
+      this.position.y = this.groundY + Math.sin(t * 2 + this.phase) * 0.008;
+    }
+
+    this.group.position.copy(this.position);
+    // 偶尔朝向水面（湖中心）
+    if (Math.random() < dt * 0.1) {
+      this.group.rotation.y = Math.atan2(
+        BIOME.LAKE_CX - this.position.x,
+        BIOME.LAKE_CZ - this.position.z
+      );
+    }
+  }
+}
+
+/* ============================================
    机器人生成管理器
    ============================================ */
 export class AnimalManager {
@@ -458,6 +744,7 @@ export class AnimalManager {
     this.world = world;
     this.isMobile = isMobile;
     this.robots = [];
+    this.creatures = [];          // 湖中小动物（独立于机器人，按 biome 生成/回收）
     this.spawnCenter = new THREE.Vector3(0, 0, 0);
     this._spawned = false;
   }
@@ -523,10 +810,110 @@ export class AnimalManager {
     return 1;
   }
 
-  update(dt) {
+  update(dt, px, pz) {
+    // 机器人仍锚定 spawnCenter，绝不复用玩家坐标（否则回归原点卡死）
     for (const robot of this.robots) {
       robot.update(dt, this.spawnCenter);
     }
+    // 湖中小动物按玩家所在 biome 生成/全量回收
+    this._syncAquatic(px, pz);
+    for (const creature of this.creatures) {
+      creature.update(dt);
+    }
+  }
+
+  /** 实测地面：返回 { y, block }，y 为地面顶面高度 */
+  _findGround(wx, wz) {
+    const bx = Math.floor(wx), bz = Math.floor(wz);
+    for (let wy = MAX_TERRAIN_SCAN_Y - 1; wy >= 0; wy--) {
+      const block = this.world.getBlock(bx, wy, bz);
+      if (isSolid(block) && block !== BlockType.LEAVES) {
+        return { y: wy + 1, block };
+      }
+    }
+    return null;
+  }
+
+  /** 按玩家 biome 生成/全量回收湖中小动物；落点一律用 getBlock 实测 */
+  _syncAquatic(px, pz) {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return;
+    const inLake = this.world.getBiome(Math.floor(px), Math.floor(pz)) === 'lake';
+    if (!inLake) {
+      if (this.creatures.length > 0) this._clearAquatic();
+      return;
+    }
+    if (this.creatures.length > 0) return; // 已生成，按 biome 状态保持，不重复生成
+
+    const cfg = this.isMobile ? AQUATIC_COUNT.mobile : AQUATIC_COUNT.desktop;
+    const used = [];
+    const lakeCX = BIOME.LAKE_CX, lakeCZ = BIOME.LAKE_CZ;
+
+    // 在玩家附近 SPAWN_RADIUS 内找点，并按各类生成带 d / 实际方块校验
+    const findSpot = (minD, maxD, validate) => {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const dist = randRange(MIN_SPAWN_DIST, SPAWN_RADIUS);
+        const sx = px + Math.cos(angle) * dist;
+        const sz = pz + Math.sin(angle) * dist;
+        const d = Math.hypot(sx - lakeCX, sz - lakeCZ);
+        if (d < minD || d > maxD) continue;
+
+        let tooClose = false;
+        for (const p of used) {
+          if (Math.hypot(sx - p.x, sz - p.z) < MIN_SPAWN_DIST) { tooClose = true; break; }
+        }
+        if (tooClose) continue;
+
+        const hit = validate(sx, sz);
+        if (!hit) continue;
+        used.push({ x: sx, z: sz });
+        return hit;
+      }
+      return null;
+    };
+
+    // 鱼：d∈[8,55]，ly=SEA_LEVEL 必须是 WATER 且头顶为 AIR
+    for (let i = 0; i < cfg.fish && this.creatures.length < cfg.total; i++) {
+      const spot = findSpot(8, 55, (sx, sz) => {
+        const bx = Math.floor(sx), bz = Math.floor(sz);
+        if (this.world.getBlock(bx, SEA_LEVEL, bz) !== BlockType.WATER) return null;
+        if (this.world.getBlock(bx, SEA_LEVEL + 1, bz) !== BlockType.AIR) return null;
+        return { x: sx, y: WATER_SURFACE_Y + 0.06, z: sz };
+      });
+      if (!spot) break;
+      this.creatures.push(new VoxelFish(this.scene, this.world, spot.x, spot.y, spot.z));
+    }
+
+    // 鸭：d∈[40,65] 浅水区，同样实测 WATER + 头顶 AIR
+    for (let i = 0; i < cfg.duck && this.creatures.length < cfg.total; i++) {
+      const spot = findSpot(40, 65, (sx, sz) => {
+        const bx = Math.floor(sx), bz = Math.floor(sz);
+        if (this.world.getBlock(bx, SEA_LEVEL, bz) !== BlockType.WATER) return null;
+        if (this.world.getBlock(bx, SEA_LEVEL + 1, bz) !== BlockType.AIR) return null;
+        return { x: sx, y: WATER_SURFACE_Y + 0.05, z: sz };
+      });
+      if (!spot) break;
+      this.creatures.push(new VoxelDuck(this.scene, this.world, spot.x, spot.y, spot.z));
+    }
+
+    // 蛙：d∈[62,85] 岸带，脚下 GRASS/SAND 且高于水面
+    for (let i = 0; i < cfg.frog && this.creatures.length < cfg.total; i++) {
+      const spot = findSpot(62, 85, (sx, sz) => {
+        const g = this._findGround(sx, sz);
+        if (!g || g.y <= SEA_LEVEL) return null;
+        if (g.block !== BlockType.GRASS && g.block !== BlockType.SAND) return null;
+        return { x: sx, y: g.y, z: sz };
+      });
+      if (!spot) break;
+      this.creatures.push(new VoxelFrog(this.scene, this.world, spot.x, spot.y, spot.z));
+    }
+  }
+
+  _clearAquatic() {
+    for (const creature of this.creatures) {
+      creature.dispose();
+    }
+    this.creatures = [];
   }
 
   dispose() {
@@ -534,5 +921,6 @@ export class AnimalManager {
       robot.dispose();
     }
     this.robots = [];
+    this._clearAquatic();
   }
 }

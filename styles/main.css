@@ -89,6 +89,23 @@ html, body {
   image-rendering: pixelated;
 }
 
+/* 当前槽位装备家具：金色边框 + 家具图标 */
+.hotbar-slot.furniture-active {
+  border-color: #ffd479;
+  background: rgba(255, 190, 80, 0.18);
+  box-shadow: 0 0 16px rgba(255, 190, 80, 0.55), 0 0 3px rgba(255, 190, 80, 0.5);
+  outline-color: rgba(255, 212, 121, 0.45);
+}
+
+.block-preview.is-furniture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  line-height: 1;
+  image-rendering: auto;
+}
+
 .hotbar-slot .slot-key {
   position: absolute;
   bottom: 1px;
@@ -558,6 +575,22 @@ html, body {
   transform: scale(1.08);
   outline: 1px solid rgba(255, 255, 255, 0.25);
   outline-offset: -2px;
+}
+
+.m-slot.furniture-active {
+  border-color: #ffd479;
+  background: rgba(255, 190, 80, 0.18);
+  box-shadow: 0 0 10px rgba(255, 190, 80, 0.5);
+  outline-color: rgba(255, 212, 121, 0.4);
+}
+
+.m-block-preview.is-furniture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  line-height: 1;
+  image-rendering: auto;
 }
 
 .m-block-preview {

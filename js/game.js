@@ -753,6 +753,13 @@ class Game {
       if (typeof save.player?.selectedSlot === 'number') {
         this.selectedSlot = save.player.selectedSlot;
       }
+      this._updateHotbar();
+      // 恢复家具装备：背包状态 → Game 家具模式（静默，不弹提示）
+      if (save.inventory && this.inventory) {
+        this.inventory.setState(save.inventory);
+        const def = this.inventory.getSelectedFurniture();
+        if (def) this.setSelectedFurniture(def, { silent: true });
+      }
     }
     this._spawnFromSave = save ? (save.player || null) : null;
 
@@ -939,9 +946,7 @@ class Game {
 
       const preview = document.createElement('div');
       preview.className = 'block-preview';
-      preview.style.background = getBlockColor(type);
-      // 添加3D效果
-      preview.style.boxShadow = 'inset -3px -3px 0 rgba(0,0,0,0.25), inset 3px 3px 0 rgba(255,255,255,0.15)';
+      this._paintHotbarPreview(preview, type, null);
       slot.appendChild(preview);
 
       const keyLabel = document.createElement('span');
@@ -953,16 +958,49 @@ class Game {
     });
   }
 
+  /** 绘制格子图标：家具模式下当前槽位显示家具图标，否则显示方块色块 */
+  _paintHotbarPreview(preview, type, furnitureDef, isMobile = false) {
+    if (!preview) return;
+    if (furnitureDef) {
+      preview.textContent = furnitureDef.icon || '📦';
+      preview.style.background = 'rgba(255,255,255,0.12)';
+      preview.style.boxShadow = 'none';
+      preview.classList.add('is-furniture');
+    } else {
+      preview.textContent = '';
+      preview.style.background = getBlockColor(type);
+      preview.style.boxShadow = isMobile
+        ? 'inset -2px -2px 0 rgba(0,0,0,0.25), inset 2px 2px 0 rgba(255,255,255,0.15)'
+        : 'inset -3px -3px 0 rgba(0,0,0,0.25), inset 3px 3px 0 rgba(255,255,255,0.15)';
+      preview.classList.remove('is-furniture');
+    }
+  }
+
+  /** 家具主方块类型（用于手持工具显示） */
+  _furniturePrimaryBlock(def) {
+    const firstRow = Object.values(def?.layers?.[0] || {})[0] || {};
+    return Object.values(firstRow)[0] ?? BlockType.WOOD;
+  }
+
   /** 更新物品栏选中状态 */
   _updateHotbar() {
+    const def = this.furnitureMode;
     const slots = this.ui.hotbar.querySelectorAll('.hotbar-slot');
     slots.forEach((slot, i) => {
-      slot.classList.toggle('selected', i === this.selectedSlot);
+      const active = i === this.selectedSlot;
+      slot.classList.toggle('selected', active);
+      slot.classList.toggle('furniture-active', active && !!def);
+      this._paintHotbarPreview(slot.querySelector('.block-preview'), this.blockTypes[i], active ? def : null);
     });
     this.player.selectedBlock = this.blockTypes[this.selectedSlot];
 
-    // 更新选中方块名称提示（热键栏上方）
-    const name = BlockNames[this.blockTypes[this.selectedSlot]] || '';
+    // 手持工具：家具模式持家具主方块，否则持当前槽位方块（不出现空手）
+    if (this.playerBody) {
+      this.playerBody.setBuildBlock(def ? this._furniturePrimaryBlock(def) : this.blockTypes[this.selectedSlot]);
+    }
+
+    // 更新选中名称提示（热键栏上方）：家具模式显示家具名
+    const name = def ? `家具：${def.name}（左键放置 / 右键拆）` : (BlockNames[this.blockTypes[this.selectedSlot]] || '');
     const nameEl = this.ui.selectedBlockName;
     if (nameEl) {
       nameEl.textContent = name;
@@ -991,14 +1029,12 @@ class Game {
 
       const preview = document.createElement('div');
       preview.className = 'm-block-preview';
-      preview.style.background = getBlockColor(type);
-      preview.style.boxShadow = 'inset -2px -2px 0 rgba(0,0,0,0.25), inset 2px 2px 0 rgba(255,255,255,0.15)';
+      this._paintHotbarPreview(preview, type, null, true);
       slot.appendChild(preview);
 
       slot.addEventListener('touchstart', (e) => {
         e.preventDefault();
-        this.selectedSlot = i;
-        this._updateHotbar();
+        this._selectSlot(i);
       });
 
       mobileHotbar.appendChild(slot);
@@ -1009,7 +1045,10 @@ class Game {
   _updateMobileHotbar() {
     const slots = document.querySelectorAll('#mobileHotbar .m-slot');
     slots.forEach((slot, i) => {
-      slot.classList.toggle('selected', i === this.selectedSlot);
+      const active = i === this.selectedSlot;
+      slot.classList.toggle('selected', active);
+      slot.classList.toggle('furniture-active', active && !!this.furnitureMode);
+      this._paintHotbarPreview(slot.querySelector('.m-block-preview'), this.blockTypes[i], active ? this.furnitureMode : null, true);
     });
   }
 
@@ -1033,13 +1072,9 @@ class Game {
         return;
       }
 
-      // 数字键选择方块
+      // 数字键选择方块（同时退出家具模式）
       if (e.code >= 'Digit1' && e.code <= 'Digit9') {
-        const idx = parseInt(e.code.charAt(5)) - 1;
-        if (idx < this.blockTypes.length) {
-          this.selectedSlot = idx;
-          this._updateHotbar();
-        }
+        this._selectSlot(parseInt(e.code.charAt(5)) - 1);
       }
 
       // ESC 暂停（移动端也支持）
@@ -1084,14 +1119,14 @@ class Game {
         this.player.placeBlock();
         if (this.playerBody) this.playerBody.setMode('build');
       } else if (e.button === 2) {
-        if (this.furnitureMode) { this._exitFurnitureMode(); return; } // 家具模式下右键退出
+        // 家具模式下右键同样一格格拆方块，不退出家具模式
         this.player.breakBlock();
         if (this.playerBody) this.playerBody.setMode('break');
       }
     });
-    // 松开鼠标恢复手持方块
+    // 松开鼠标恢复手持方块（家具模式下也必须恢复，否则会卡在锤子）
     document.addEventListener('mouseup', () => {
-      if (this.playerBody && !this.furnitureMode) {
+      if (this.playerBody && this.playerBody.mode === 'break') {
         this.playerBody.setMode('build');
       }
     });
@@ -1111,11 +1146,10 @@ class Game {
       }
 
       if (e.deltaY > 0) {
-        this.selectedSlot = (this.selectedSlot + 1) % this.blockTypes.length;
+        this._selectSlot((this.selectedSlot + 1) % this.blockTypes.length);
       } else {
-        this.selectedSlot = (this.selectedSlot - 1 + this.blockTypes.length) % this.blockTypes.length;
+        this._selectSlot((this.selectedSlot - 1 + this.blockTypes.length) % this.blockTypes.length);
       }
-      this._updateHotbar();
     });
 
     // ----- 桌面端：指针锁定逻辑 -----
@@ -1269,25 +1303,33 @@ class Game {
     }, 1200);
   }
 
+  /** 数字键/滚轮/移动端点栏选方块的统一入口：切方块即退出家具模式 */
+  _selectSlot(idx) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= this.blockTypes.length) return;
+    this._exitFurnitureMode(false);
+    this.selectedSlot = idx;
+    this._updateHotbar();
+  }
+
   /** 设置选中方块（背包方块类） */
   setSelectedBlock(type) {
+    this.furnitureMode = null;
+    if (this.inventory) this.inventory.syncBlockSelection(type);
     const idx = this.blockTypes.indexOf(type);
     if (idx >= 0) {
       this.selectedSlot = idx;
       this._updateHotbar();
     }
-    this.furnitureMode = null;
     if (this.player) this.player.selectedBlock = type;
   }
 
-  /** 设置选中家具模板（背包家具类） */
-  setSelectedFurniture(def) {
+  /** 设置选中家具模板（背包家具类）：常驻装备，直到选方块/换家具 */
+  setSelectedFurniture(def, opts = {}) {
     this.furnitureMode = def || null;
-    if (this.ui.selectedBlockName) {
-      this.ui.selectedBlockName.textContent = def ? `家具：${def.name}（点击放置）` : '';
-    }
-    if (def) {
-      this._showSaveToast(`家具「${def.name}」已装备，点击场景中放置，鼠标右键/E取消`);
+    if (this.inventory) this.inventory.syncFurnitureSelection(this.furnitureMode);
+    this._updateHotbar();
+    if (def && !opts.silent) {
+      this._showSaveToast(`家具「${def.name}」已装备：左键放置 · 右键拆方块 · 选方块退出`);
     }
   }
 
@@ -1301,10 +1343,12 @@ class Game {
       this._showSaveToast('未瞄准到可放置的面');
       return;
     }
+    // targetFace 由 _raycast 产出为 {x,y,z}，与 placeBlock() 保持一致
+    // （旧写法 tf[0..2] 会取到 undefined，锚点变 NaN，整组放置静默失败）
     const anchor = {
-      x: tb.x + tf[0],
-      y: tb.y + tf[1],
-      z: tb.z + tf[2],
+      x: tb.x + (tf.x ?? tf[0] ?? 0),
+      y: tb.y + (tf.y ?? tf[1] ?? 0),
+      z: tb.z + (tf.z ?? tf[2] ?? 0),
     };
 
     // 第一遍检查：所有目标位置必须为空
@@ -1336,13 +1380,12 @@ class Game {
     this._showSaveToast(`✓ ${def.name} 已放置`);
   }
 
-  /** 退出家具模式 */
-  _exitFurnitureMode() {
+  /** 退出家具模式（仅由选方块/换槽触发；右键拆除不再调用） */
+  _exitFurnitureMode(refresh = true) {
+    if (!this.furnitureMode) return;
     this.furnitureMode = null;
-    if (this.ui.selectedBlockName) {
-      this.ui.selectedBlockName.textContent = BlockNames[this.blockTypes[this.selectedSlot]] || '';
-    }
-    if (this.playerBody) this.playerBody.setMode('build');
+    if (this.inventory) this.inventory.syncFurnitureSelection(null);
+    if (refresh) this._updateHotbar();
   }
 
   /** 小地图导航：传送到场景中心 */
@@ -1486,7 +1529,7 @@ class Game {
 
     // 更新机器人 AI（始终运行，即使暂停状态也让机器人有生命感）
     if (this.animalManager) {
-      this.animalManager.update(dt);
+      this.animalManager.update(dt, this.player.position.x, this.player.position.z);
     }
 
     // 渲染

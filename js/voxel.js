@@ -30,6 +30,21 @@ export const BIOME = {
   FOREST_CX: -330, FOREST_CZ: -20, FOREST_R: 130,
 };
 
+/** 森林/沙漠大平地：核心区完全水平，过渡带平滑（详见 design/content-spec.md 第一部分） */
+export const FLAT_ZONES = [
+  { id: 'F1', biome: 'forest', cx: -330, cz: -20, R: 30, F: 14, targetY: 14 },
+  { id: 'F2', biome: 'forest', cx: -395, cz: 35, R: 20, F: 12, targetY: 13 },
+  { id: 'F3', biome: 'forest', cx: -280, cz: -80, R: 18, F: 10, targetY: 15 },
+  { id: 'D1', biome: 'desert', cx: 330, cz: -10, R: 32, F: 14, targetY: 14 },
+  { id: 'D2', biome: 'desert', cx: 395, cz: 40, R: 22, F: 12, targetY: 14 },
+];
+
+/** 平滑插值：两端导数为 0，用于平地过渡带 */
+export function smoothstep(e0, e1, x) {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
 /** 检测是否为移动端设备 */
 export function isMobileDevice() {
   return /Android|iPhone|iPad|iPod|webOS/i.test(navigator.userAgent)
@@ -702,18 +717,41 @@ export class World {
   _heightAt(wx, wz) {
     const biome = this.getBiome(wx, wz);
     const base = this.noise.fbm(wx * 0.02, wz * 0.02, 4, 2.0, 0.5);
+    let h;
     if (biome === 'lake') {
       const d = Math.hypot(wx - BIOME.LAKE_CX, wz - BIOME.LAKE_CZ);
-      if (d < BIOME.LAKE_DEEP_R) return 9 + base * 3;          // 深水低洼
-      return 8 + (d / BIOME.LAKE_R) * 18 + base * 2.5;         // 湖岸渐升
+      if (d < BIOME.LAKE_DEEP_R) h = 9 + base * 3;             // 深水低洼
+      else h = 8 + (d / BIOME.LAKE_R) * 18 + base * 2.5;       // 湖岸渐升
+    } else if (biome === 'desert') {
+      h = 14 + base * 5;                                       // 平坦沙丘
+    } else if (biome === 'forest') {
+      h = 12 + base * 22;                                      // 起伏林地
+    } else {
+      h = 8 + (base + 1) * 0.5 * 32;                           // 草原
     }
-    if (biome === 'desert') {
-      return 14 + base * 5;                                    // 平坦沙丘
+    // 大平地：核心区压平到目标高度，过渡带由 smoothstep 平滑（两端导数为 0，无断崖）
+    for (const zone of FLAT_ZONES) {
+      const d = Math.hypot(wx - zone.cx, wz - zone.cz);
+      const w = 1 - smoothstep(zone.R, zone.R + zone.F, d);    // d<=R 时 w=1，d>=R+F 时 w=0
+      h = h * (1 - w) + zone.targetY * w;
     }
-    if (biome === 'forest') {
-      return 12 + base * 22;                                   // 起伏林地
+    return h;
+  }
+
+  /** 平地核心区判定（d < R-2，留 2 格外圈给植被成环） */
+  isFlatCore(wx, wz) {
+    for (const zone of FLAT_ZONES) {
+      if (Math.hypot(wx - zone.cx, wz - zone.cz) < zone.R - 2) return true;
     }
-    return 8 + (base + 1) * 0.5 * 32;                          // 草原
+    return false;
+  }
+
+  /** 平地整体判定（含过渡带，森林平地保持草地体系，避免色环） */
+  isFlatArea(wx, wz) {
+    for (const zone of FLAT_ZONES) {
+      if (Math.hypot(wx - zone.cx, wz - zone.cz) < zone.R + zone.F) return true;
+    }
+    return false;
   }
 
   /** 估算表面高度（小地图采样/传送降落用，无需已加载区块） */
@@ -756,18 +794,18 @@ export class World {
         const wz = wz0 + lz;
         const biome = this.getBiome(wx, wz);
         const surface = this.estimateHeight(wx, wz);
+        const greenFlat = biome === 'forest' && this.isFlatArea(wx, wz);  // 森林平地保持草地体系
         const waterLevel = biome === 'lake' ? SEA_LEVEL : -1;  // 仅湖泊有水面
 
         for (let y = 0; y < CHUNK_HEIGHT; y++) {
           let blockType = BlockType.AIR;
 
           if (y <= surface) {
+            const sandy = !greenFlat && (biome === 'desert' || y < SEA_LEVEL);
             if (y === surface) {
-              blockType = (biome === 'desert' || y < SEA_LEVEL)
-                ? BlockType.SAND : BlockType.GRASS;
+              blockType = sandy ? BlockType.SAND : BlockType.GRASS;
             } else if (y > surface - 4) {
-              blockType = (biome === 'desert' || y < SEA_LEVEL)
-                ? BlockType.SAND : BlockType.DIRT;
+              blockType = sandy ? BlockType.SAND : BlockType.DIRT;
             } else {
               blockType = BlockType.STONE;
             }
@@ -805,6 +843,7 @@ export class World {
       for (let lx = 2; lx < CHUNK_SIZE - 2; lx++) {
         const wx = wx0 + lx;
         const wz = wz0 + lz;
+        if (this.isFlatCore(wx, wz)) continue;  // 平地核心区留空，树木在外围成环
 
         const treeVal = this.treeNoise.noise2D(wx * 0.5, wz * 0.5);
         if (treeVal < threshold) continue;
@@ -866,6 +905,7 @@ export class World {
       for (let lx = 1; lx < CHUNK_SIZE - 1; lx++) {
         const wx = wx0 + lx;
         const wz = wz0 + lz;
+        if (this.isFlatCore(wx, wz)) continue;  // 平地核心区留空，仙人掌在外围成环
         const v = this.treeNoise.noise2D(wx * 0.7 + 31, wz * 0.7 - 17);
         if (v < 0.78) continue;
 

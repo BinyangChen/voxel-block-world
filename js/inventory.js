@@ -195,10 +195,11 @@ export class Inventory {
 
   _render() {
     if (!this.gridEl) return;
+    // g 必须在分支外声明：家具分支的点击回调同样需要它
+    const g = this.game;
     this.gridEl.innerHTML = '';
 
     if (this.category === 'block') {
-      const g = this.game;
       for (const type of BACKPACK_BLOCKS) {
         const slot = document.createElement('div');
         slot.className = 'inv-slot';
@@ -227,7 +228,7 @@ export class Inventory {
           this._lastState.furnitureId = def.id;
           if (g.setSelectedFurniture) g.setSelectedFurniture(def);
           this._render();
-          this._showTip(`家具：${def.name}，点击场景中放置`);
+          this._showTip(`家具：${def.name}，左键整组放置 · 右键一格格拆`);
         });
         this.gridEl.appendChild(slot);
       }
@@ -272,6 +273,23 @@ export class Inventory {
   setState(s) {
     if (!s) return;
     if (s.block !== undefined) this._lastState.block = s.block;
-    if (s.furnitureId) this._lastState.furnitureId = s.furnitureId;
+    if (Object.prototype.hasOwnProperty.call(s, 'furnitureId')) {
+      this._lastState.furnitureId = s.furnitureId || null;
+    }
+  }
+
+  /** 当前选中的家具模板（供存档恢复时装备回 Game） */
+  getSelectedFurniture() {
+    return FURNITURE.find((d) => d.id === this._lastState.furnitureId) || null;
+  }
+
+  /** 由 Game 同步选择状态，保证存档始终反映真实装备 */
+  syncBlockSelection(type) {
+    this._lastState.block = type;
+    this._lastState.furnitureId = null;
+  }
+
+  syncFurnitureSelection(def) {
+    this._lastState.furnitureId = def ? def.id : null;
   }
 }
